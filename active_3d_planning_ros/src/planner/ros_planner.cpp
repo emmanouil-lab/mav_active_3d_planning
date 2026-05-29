@@ -15,6 +15,25 @@
 namespace active_3d_planning {
 namespace ros {
 
+namespace {
+
+double getMaxTrajectoryDisplacement(
+    const EigenTrajectoryPointVector& trajectory) {
+  if (trajectory.empty()) {
+    return 0.0;
+  }
+
+  const Eigen::Vector3d& start_position = trajectory.front().position_W;
+  double max_displacement = 0.0;
+  for (const EigenTrajectoryPoint& point : trajectory) {
+    max_displacement = std::max(
+        max_displacement, (point.position_W - start_position).norm());
+  }
+  return max_displacement;
+}
+
+}  // namespace
+
 RosPlanner::RosPlanner(const ::ros::NodeHandle& nh,
                        const ::ros::NodeHandle& nh_private,
                        ModuleFactory* factory, Module::ParamMap* param_map)
@@ -42,10 +61,20 @@ RosPlanner::RosPlanner(const ::ros::NodeHandle& nh,
 }
 
 void RosPlanner::setupFromParamMap(Module::ParamMap* param_map) {
+  setParam<bool>(param_map, "publish_trajectory_yaw",
+                 &p_publish_trajectory_yaw_, true);
+  setParam<bool>(param_map, "publish_yaw_for_stationary_trajectory",
+                 &p_publish_yaw_for_stationary_trajectory_, true);
+  setParam<std::string>(param_map, "visualization_frame",
+                        &p_visualization_frame_, "world");
   setParam<double>(param_map, "replan_pos_threshold", &p_replan_pos_threshold_,
                    0.1);
   setParam<double>(param_map, "replan_yaw_threshold", &p_replan_yaw_threshold_,
                    0.1);
+  setParam<double>(param_map, "stationary_replan_yaw_threshold",
+                   &p_stationary_replan_yaw_threshold_, 0.15);
+  setParam<double>(param_map, "stationary_trajectory_position_threshold",
+                   &p_stationary_trajectory_position_threshold_, 0.05);
 }
 
 void RosPlanner::setupFactoryAndParams(ModuleFactory* factory,
@@ -137,9 +166,14 @@ void RosPlanner::odomCallback(const nav_msgs::Odometry& msg) {
             p_replan_pos_threshold_) {
       // check goal yaw reached (if tol is set)
       double yaw = tf::getYaw(msg.pose.pose.orientation);
-      if (p_replan_yaw_threshold_ <= 0 ||
-          defaults::angleDifference(target_yaw_, yaw) <
-              p_replan_yaw_threshold_) {
+      const bool check_stationary_yaw =
+          active_target_is_stationary_trajectory_ &&
+          p_publish_yaw_for_stationary_trajectory_;
+      const double yaw_threshold =
+          check_stationary_yaw ? p_stationary_replan_yaw_threshold_
+                               : p_replan_yaw_threshold_;
+      if (yaw_threshold <= 0 ||
+          defaults::angleDifference(target_yaw_, yaw) < yaw_threshold) {
         target_reached_ = true;
       }
     }
@@ -156,8 +190,26 @@ void RosPlanner::requestMovement(const EigenTrajectoryPointVector& trajectory) {
   msg->header.stamp = ::ros::Time::now();
   int n_points = trajectory.size();
   msg->points.resize(n_points);
+  const double max_displacement = getMaxTrajectoryDisplacement(trajectory);
+  active_target_is_stationary_trajectory_ =
+      max_displacement <= p_stationary_trajectory_position_threshold_;
+  const bool publish_trajectory_yaw =
+      p_publish_trajectory_yaw_ ||
+      (p_publish_yaw_for_stationary_trajectory_ &&
+       active_target_is_stationary_trajectory_);
   for (int i = 0; i < n_points; ++i) {
-    msgMultiDofJointTrajectoryPointFromEigen(trajectory[i], &msg->points[i]);
+    if (publish_trajectory_yaw) {
+      msgMultiDofJointTrajectoryPointFromEigen(trajectory[i], &msg->points[i]);
+      continue;
+    }
+
+    // Keep translational trajectories position-only for downstream consumers by
+    // reusing the current vehicle yaw instead of the generator's internal yaw.
+    EigenTrajectoryPoint output_point = trajectory[i];
+    output_point.orientation_W_B = current_orientation_;
+    output_point.angular_velocity_W.setZero();
+    output_point.angular_acceleration_W.setZero();
+    msgMultiDofJointTrajectoryPointFromEigen(output_point, &msg->points[i]);
   }
   target_pub_.publish(msg);
 }
@@ -169,7 +221,7 @@ void RosPlanner::publishVisualization(const VisualizationMarkers& markers) {
   visualization_msgs::MarkerArray msg;
   visualizationMarkersToMsg(markers, &msg);
   for (visualization_msgs::Marker& m : msg.markers) {
-    m.header.frame_id = "world";
+    m.header.frame_id = p_visualization_frame_;
     m.header.stamp = ::ros::Time::now();
   }
   // check overwrite flag (for full array)
@@ -188,7 +240,7 @@ void RosPlanner::publishVisualization(const VisualizationMarkers& markers) {
       for (int i = markers.getMarkers().size(); i < count; ++i) {
         // publish empty marker to remove previous ids
         auto empty_marker = visualization_msgs::Marker();
-        empty_marker.header.frame_id = "world";
+        empty_marker.header.frame_id = p_visualization_frame_;
         empty_marker.header.stamp = ::ros::Time::now();
         empty_marker.type = visualization_msgs::Marker::POINTS;
         empty_marker.id = i;

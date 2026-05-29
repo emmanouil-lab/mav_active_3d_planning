@@ -22,9 +22,9 @@ bool NaiveEvaluator::computeGainFromVisibleVoxels(TrajectorySegment* traj_in) {
     traj_in->gain = 0.0;
     return false;
   }
-  // remove all already observed voxels, count number of new voxels
   SimulatedSensorInfo* info =
       reinterpret_cast<SimulatedSensorInfo*>(traj_in->info.get());
+  // remove all already observed voxels, count number of new voxels
   size_t i = 0;
   while (i < info->visible_voxels.size()) {
     if (planner_.getMap().isObserved(info->visible_voxels[i])) {

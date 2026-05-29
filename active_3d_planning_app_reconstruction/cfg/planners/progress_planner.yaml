@@ -1,0 +1,146 @@
+# Config for a translational progress planner.
+# This intentionally removes the internal yaw/viewpoint optimizer so the path
+# planner scores spatial progress while a separate yaw/view planner can be
+# layered on top.
+replan_pos_threshold: 0.15
+replan_yaw_threshold: 0.15
+
+max_new_segments: 0
+min_new_segments: 0
+max_new_tries: 0
+min_new_tries: 0
+min_new_value: 0
+
+verbose_modules: true
+build_modules_on_init: true
+expand_batch: 1
+visualize_gain: true
+highlight_executed_trajectory: true
+
+map:
+  type: "VoxbloxMap"
+
+system_constraints:
+  # Slightly slower limits for calmer indoor execution.
+  v_max: 0.7
+  a_max: 0.7
+  yaw_rate_max: 1.0
+  yaw_accel_max: 1.0
+  collision_radius: 1.0
+
+trajectory_generator:
+  collision_optimistic: false
+  bounding_volume_args: "/map_bounding_volume"
+  clearing_radius: 1.0
+
+  type: "RRTStar"
+  all_semgents_feasible: false
+  crop_segments: true
+  crop_margin: 0.3
+  crop_min_length: 0.5
+  # Push candidate endpoints farther away so gain is evaluated on more spatially
+  # separated translational options instead of tiny local moves.
+  min_path_length: 0.8
+  max_extension_range: 1.8
+  maximum_tries: 1000
+  sampling_rate: 20.0
+
+  # Keep the internal planner translation-centric: no best-view yaw search.
+  sample_yaw: false
+
+  sampling_mode: "semilocal"
+  semilocal_sampling_count: 10
+  semilocal_sampling_radius_max: 2.0
+  semilocal_sampling_radius_min: 2.0
+
+  rewire_root: true
+  rewire_intermediate: true
+  reinsert_root: true
+  max_rewire_range: 1.6
+  max_density_range: 1.0
+  n_neighbors: 20
+
+  generator_updater:
+    type: "RecheckCollision"
+
+trajectory_evaluator:
+  type: "RRTStarEvaluatorAdapter"
+
+  following_evaluator:
+    type: "ProgressEvaluator"
+    visualize_sensor_view: true
+    bounding_volume_args: "/target_bounding_volume"
+
+    # New area is unknown/frontier space, revisit is repeated local overlap,
+    # proximity penalizes staying near recent executed positions.
+    unknown_voxel_gain: 1.0
+    frontier_voxel_gain: 2.0
+    weight_new_area: 1.0
+    weight_revisit: 0.25
+    weight_proximity: 8.0
+    recent_observation_frames: 6
+    recent_position_count: 8
+    proximity_penalty_distance: 1.5
+    log_selected_progress: true
+
+    accurate_frontiers: true
+    surface_frontiers: true
+    checking_distance: 1.0
+
+    stuck_window_size: 3
+    stuck_min_average_new_area: 5.0
+    stuck_boost_duration: 3
+    stuck_new_area_multiplier: 1.75
+    stuck_revisit_multiplier: 1.5
+    stuck_proximity_multiplier: 1.0
+
+    # Debug / experiment toggles
+    # Run 1 baseline: leave everything below disabled.
+    # Run 2 full recompute: set progress_debug_force_recompute_all_gains: true
+    # Run 3 + hard reject: also enable recent region reject below.
+    # Run 4 + min progress gate: also enable the min progress gate below.
+    # Run 5 + stuck global sampling: also enable stuck forced global sampling.
+    progress_debug_force_recompute_all_gains: false
+    progress_debug_log_top_candidates: true
+    progress_debug_top_candidate_count: 5
+
+    progress_debug_enable_recent_region_reject: false
+    progress_debug_recent_position_reject_radius: 1.0
+    # <= 1.0 is interpreted as overlap ratio, > 1.0 as absolute overlap count.
+    progress_debug_recent_overlap_reject_threshold: 0.6
+
+    progress_debug_enable_min_progress_gate: false
+    progress_debug_min_new_area_threshold: 5.0
+    progress_debug_min_frontier_bonus_threshold: 1.0
+
+    progress_debug_stuck_force_global_sampling: false
+    progress_debug_stuck_forced_global_expansions: 10
+    progress_debug_stuck_force_sampling_mode: "spheric"
+
+    sensor_model:
+      type: "IterativeRayCaster"
+      sampling_time: 0.0
+      ray_length: 5.0
+      focal_length: 320.0
+      resolution_x: 172 # 640-90 / 172-30 / 127-22.5 deg fov
+      resolution_y: 480
+      downsampling_factor: 5.0
+
+    cost_computer:
+      type: "SegmentTime"
+
+    # Keep the repository's existing value machinery: gain still flows through
+    # the normal gain/cost/value chain.
+    value_computer:
+      type: "GlobalNormalizedGain"
+
+    next_selector:
+      type: "SubsequentBest"
+
+back_tracker:
+  type: "RotateReverse"
+  turn_rate: 1.0
+  update_rate: 0.5
+  sampling_rate: 20.0
+  n_rotations: 0
+  stack_size: 10

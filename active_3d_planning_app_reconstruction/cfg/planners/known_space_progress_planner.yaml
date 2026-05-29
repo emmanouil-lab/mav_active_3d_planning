@@ -1,0 +1,125 @@
+# Config for a translational known-space progress planner.
+# This intentionally optimizes "where should I move next through safe known
+# free space?" and leaves yaw/view quality to an external viewpoint planner.
+replan_pos_threshold: 0.15
+replan_yaw_threshold: 0.15
+
+max_new_segments: 0
+min_new_segments: 0
+max_new_tries: 0
+min_new_tries: 0
+min_new_value: 0
+
+verbose_modules: true
+# Avoid eager warmup on dummy segments. This planner is history-dependent and
+# the lazy initialization path is safer here.
+build_modules_on_init: false
+expand_batch: 1
+visualize_gain: true
+highlight_executed_trajectory: true
+
+map:
+  type: "VoxbloxMap"
+
+system_constraints:
+  # Slightly slower limits for calmer indoor execution.
+  v_max: 0.7
+  a_max: 0.7
+  yaw_rate_max: 1.0
+  yaw_accel_max: 1.0
+  collision_radius: 1.0
+
+trajectory_generator:
+  collision_optimistic: false
+  bounding_volume_args: "/map_bounding_volume"
+  clearing_radius: 1.0
+
+  type: "RRTStar"
+  all_semgents_feasible: false
+  crop_segments: true
+  crop_margin: 0.3
+  crop_min_length: 0.5
+
+  # Push candidates farther away so the planner compares useful branches
+  # through known free space instead of tiny local motions.
+  min_path_length: 0.8
+  max_extension_range: 1.8
+  maximum_tries: 1000
+  sampling_rate: 20.0
+
+  # Keep the path planner translation-centric. The external yaw/viewpoint
+  # planner decides how to look; this planner decides where to move.
+  sample_yaw: false
+
+  sampling_mode: "semilocal"
+  semilocal_sampling_count: 10
+  semilocal_sampling_radius_max: 2.0
+  semilocal_sampling_radius_min: 2.0
+
+  rewire_root: true
+  rewire_intermediate: true
+  reinsert_root: true
+  max_rewire_range: 1.6
+  max_density_range: 1.0
+  n_neighbors: 20
+
+  generator_updater:
+    type: "RecheckCollision"
+
+trajectory_evaluator:
+  type: "RRTStarEvaluatorAdapter"
+
+  following_evaluator:
+    type: "KnownSpaceProgressEvaluator"
+    bounding_volume_args: "/target_bounding_volume"
+
+    # Score unique branch progress through already-known FREE space.
+    weight_progress: 1.0
+    weight_recent_region_revisit: 1.4
+    weight_branch_self_overlap: 2.0
+    weight_recent_endpoint_proximity: 4.0
+
+    recent_path_segment_count: 6
+    recent_position_count: 8
+    recent_endpoint_penalty_distance: 1.5
+    selection_epsilon: 0.05
+
+    # The evaluator is history-dependent, so refresh the subtree before final
+    # selection after every root shift.
+    force_recompute_before_selection: true
+    log_selected_branch: true
+    log_top_candidates: true
+    top_candidate_count: 5
+
+    # Optional hard rejection. Keep disabled by default and use only if you
+    # want extra anti-stagnation pressure during debugging.
+    enable_recent_endpoint_reject: false
+    recent_endpoint_reject_radius: 0.8
+    enable_recent_region_overlap_reject: false
+    # <= 1.0 is interpreted as overlap ratio, > 1.0 as meters of overlap.
+    recent_region_overlap_reject_threshold: 0.7
+
+    cost_computer:
+      type: "SegmentTime"
+
+    # Important: use accumulated linear value rather than gain/cost ratio.
+    # This keeps the planner pulled toward deep branches with the strongest
+    # known-space progress instead of collapsing to short locally efficient
+    # motions after the root shifts.
+    value_computer:
+      type: "LinearValue"
+      gain_weight: 1.0
+      cost_weight: 0.35
+      accumulate_gain: true
+      accumulate_cost: true
+
+    next_selector:
+      type: "SubsequentBest"
+
+back_tracker:
+  type: "RotateReverse"
+  turn_rate: 1.0
+  update_rate: 0.5
+  sampling_rate: 20.0
+  n_rotations: 0
+  stack_size: 10

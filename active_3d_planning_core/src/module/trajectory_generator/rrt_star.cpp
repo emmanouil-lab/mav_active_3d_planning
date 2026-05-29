@@ -73,6 +73,7 @@ bool RRTStar::selectSegment(TrajectorySegment** result,
         }
       }
     }
+    resetBootstrapGoals(root);
   }
   return RRT::selectSegment(result, root);
 }
@@ -429,6 +430,11 @@ int RRTStarEvaluatorAdapter::selectNextBest(TrajectorySegment* traj_in) {
   int next = following_evaluator_->selectNextBest(traj_in);
   generator_->rewireRoot(traj_in, &next);
   return next;
+}
+
+void RRTStarEvaluatorAdapter::postSelectNextBest(TrajectorySegment* traj_in,
+                                                 int selected_index) {
+  following_evaluator_->postSelectNextBest(traj_in, selected_index);
 }
 
 bool RRTStarEvaluatorAdapter::updateSegment(TrajectorySegment* segment) {

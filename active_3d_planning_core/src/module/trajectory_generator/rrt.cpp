@@ -16,7 +16,11 @@ namespace trajectory_generator {
 
 ModuleFactoryRegistry::Registration<RRT> RRT::registration("RRT");
 
-RRT::RRT(PlannerI& planner) : TrajectoryGenerator(planner) {}
+RRT::RRT(PlannerI& planner)
+    : TrajectoryGenerator(planner),
+      previous_root_(nullptr),
+      semilocal_count_(0),
+      bootstrap_forward_goal_index_(0u) {}
 
 void RRT::setupFromParamMap(Module::ParamMap* param_map) {
   setParam<bool>(param_map, "crop_segments", &p_crop_segments_, false);
@@ -34,8 +38,15 @@ void RRT::setupFromParamMap(Module::ParamMap* param_map) {
                    &p_semilocal_radius_max_, 1.0);
   setParam<double>(param_map, "semilocal_sampling_radius_min",
                    &p_semilocal_radius_min_, 0.2);
+  setParam<int>(param_map, "bootstrap_forward_child_count",
+                &p_bootstrap_forward_child_count_, 0);
+  setParam<double>(param_map, "bootstrap_forward_distance_min",
+                   &p_bootstrap_forward_distance_min_, 0.3);
+  setParam<double>(param_map, "bootstrap_forward_distance_max",
+                   &p_bootstrap_forward_distance_max_, 0.9);
   setParam<double>(param_map, "min_path_length", &p_min_path_length_, 0.0);
-  previous_root_ = nullptr;
+  bootstrap_forward_goals_.clear();
+  bootstrap_forward_goal_index_ = 0u;
 
   // setup parent
   TrajectoryGenerator::setupFromParamMap(param_map);
@@ -70,6 +81,23 @@ bool RRT::checkParamsValid(std::string* error_message) {
         "semilocal_sampling_radius_min";
     return false;
   }
+  if (p_bootstrap_forward_child_count_ < 0) {
+    *error_message = "bootstrap_forward_child_count expected >= 0";
+    return false;
+  }
+  if (p_bootstrap_forward_child_count_ > 0 &&
+      p_bootstrap_forward_distance_min_ <= 0.0) {
+    *error_message = "bootstrap_forward_distance_min expected > 0";
+    return false;
+  }
+  if (p_bootstrap_forward_child_count_ > 0 &&
+      p_bootstrap_forward_distance_max_ <
+          p_bootstrap_forward_distance_min_) {
+    *error_message =
+        "bootstrap_forward_distance_max expected >= "
+        "bootstrap_forward_distance_min";
+    return false;
+  }
   return TrajectoryGenerator::checkParamsValid(error_message);
 }
 
@@ -98,6 +126,11 @@ bool RRT::selectSegment(TrajectorySegment** result, TrajectorySegment* root) {
         }
       }
     }
+    resetBootstrapGoals(root);
+  }
+
+  if (trySelectBootstrapGoal(result, root)) {
+    return true;
   }
 
   // sample candidate points
@@ -177,6 +210,59 @@ bool RRT::expandSegment(TrajectorySegment* target,
   return true;
 }
 
+void RRT::resetBootstrapGoals(TrajectorySegment* root) {
+  bootstrap_forward_goals_.clear();
+  bootstrap_forward_goal_index_ = 0u;
+
+  if (!root || p_bootstrap_forward_child_count_ <= 0 ||
+      !root->children.empty()) {
+    return;
+  }
+
+  const EigenTrajectoryPoint& root_point = root->trajectory.back();
+  const Eigen::Vector3d root_position = root_point.position_W;
+  const Eigen::Vector3d forward_direction =
+      quaternionFromYaw(root_point.getYaw()) * Eigen::Vector3d(1.0, 0.0, 0.0);
+  const double min_distance =
+      std::max(p_bootstrap_forward_distance_min_, p_min_path_length_);
+  double max_distance = p_bootstrap_forward_distance_max_;
+  if (p_max_extension_range_ > 0.0) {
+    max_distance = std::min(max_distance, p_max_extension_range_);
+  }
+  if (forward_direction.norm() <= 1e-6 || max_distance < min_distance) {
+    return;
+  }
+
+  for (int i = 0; i < p_bootstrap_forward_child_count_; ++i) {
+    const double alpha =
+        p_bootstrap_forward_child_count_ == 1
+            ? 0.0
+            : static_cast<double>(i) /
+                  static_cast<double>(p_bootstrap_forward_child_count_ - 1);
+    const double distance =
+        min_distance + alpha * (max_distance - min_distance);
+    const Eigen::Vector3d candidate =
+        root_position + distance * forward_direction;
+    if (!bounding_volume_->contains(candidate) ||
+        !isStraightPathTraversable(root_position, candidate)) {
+      continue;
+    }
+    bootstrap_forward_goals_.push_back(candidate);
+  }
+}
+
+bool RRT::trySelectBootstrapGoal(TrajectorySegment** result,
+                                 TrajectorySegment* root) {
+  if (bootstrap_forward_goal_index_ >= bootstrap_forward_goals_.size()) {
+    return false;
+  }
+
+  goal_pos_ = bootstrap_forward_goals_[bootstrap_forward_goal_index_];
+  bootstrap_forward_goal_index_ += 1u;
+  *result = root;
+  return true;
+}
+
 bool RRT::sampleGoal(Eigen::Vector3d* goal_pos) {
   if (p_sampling_mode_ == "uniform") {
     // sample from bounding volume (assumes box atm)
@@ -228,6 +314,28 @@ bool RRT::sampleGoal(Eigen::Vector3d* goal_pos) {
     }
   }
   return false;
+}
+
+bool RRT::isStraightPathTraversable(const Eigen::Vector3d& start_pos,
+                                    const Eigen::Vector3d& goal_pos) {
+  const Eigen::Vector3d direction = goal_pos - start_pos;
+  if (direction.norm() < p_min_path_length_) {
+    return false;
+  }
+
+  const int n_points =
+      std::ceil(direction.norm() / planner_.getSystemConstraints().v_max *
+                    p_sampling_rate_ +
+                1);
+  for (int i = 0; i <= n_points; ++i) {
+    const Eigen::Vector3d sample =
+        start_pos + static_cast<double>(i) / static_cast<double>(n_points) *
+                        direction;
+    if (!checkTraversable(sample)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool RRT::connectPoses(const EigenTrajectoryPoint& start,

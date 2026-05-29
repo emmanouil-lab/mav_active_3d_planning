@@ -14,6 +14,19 @@
 
 namespace active_3d_planning {
 
+namespace {
+
+Color makeColor(double r, double g, double b, double a = 1.0) {
+  Color color;
+  color.r = r;
+  color.g = g;
+  color.b = b;
+  color.a = a;
+  return color;
+}
+
+}  // namespace
+
 OnlinePlanner::OnlinePlanner(ModuleFactory* factory,
                              Module::ParamMap* param_map)
     : factory_(factory), running_(false), planning_(false) {
@@ -292,6 +305,8 @@ bool OnlinePlanner::requestNextTrajectory() {
   // Select best next trajectory and update root
   int next_segment =
       trajectory_evaluator_->selectNextBest(current_segment_.get());
+  trajectory_evaluator_->postSelectNextBest(current_segment_.get(),
+                                            next_segment);
 
   current_segment_ = std::move(current_segment_->children[next_segment]);
   current_segment_->parent = nullptr;
@@ -323,6 +338,7 @@ bool OnlinePlanner::requestNextTrajectory() {
   if (p_visualize_) {
     publishEvalVisualization(*current_segment_);
     publishCompletedTrajectoryVisualization(*current_segment_);
+    publishCommandDirectionVisualization(trajectory);
   }
   if (p_log_performance_) {
     perf_vis += static_cast<double>(std::clock() - timer) / CLOCKS_PER_SEC;
@@ -643,6 +659,119 @@ void OnlinePlanner::publishEvalVisualization(
     marker.action = VisualizationMarker::OVERWRITE;
   }
   publishVisualization(msg);
+}
+
+void OnlinePlanner::publishCommandDirectionVisualization(
+    const EigenTrajectoryPointVector& trajectory) {
+  VisualizationMarkers markers;
+
+  VisualizationMarker marker;
+  marker.id = 0;
+  marker.action = VisualizationMarker::OVERWRITE;
+
+  const Eigen::Vector3d base_position =
+      current_position_ + Eigen::Vector3d(0.0, 0.0, 0.18);
+  Eigen::Vector3d commanded_delta = Eigen::Vector3d::Zero();
+  for (const EigenTrajectoryPoint& point : trajectory) {
+    commanded_delta = point.position_W - current_position_;
+    if (commanded_delta.norm() > 0.08) {
+      break;
+    }
+  }
+
+  const double delta_norm = commanded_delta.norm();
+  if (delta_norm <= 0.08) {
+    marker.type = VisualizationMarker::SPHERE;
+    marker.ns = "planner_command_direction";
+    marker.scale.x() = 0.18;
+    marker.scale.y() = 0.18;
+    marker.scale.z() = 0.18;
+    marker.position = base_position;
+    marker.color = makeColor(0.7, 0.7, 0.7, 0.95);
+    markers.addMarker(marker);
+
+    VisualizationMarker text_marker;
+    text_marker.type = VisualizationMarker::TEXT_VIEW_FACING;
+    text_marker.id = 0;
+    text_marker.ns = "planner_command_direction_text";
+    text_marker.action = VisualizationMarker::OVERWRITE;
+    text_marker.scale.z() = 0.22;
+    text_marker.position = base_position + Eigen::Vector3d(0.0, 0.0, 0.18);
+    text_marker.color = makeColor(0.7, 0.7, 0.7, 0.95);
+    text_marker.text = "cmd: hover";
+    markers.addMarker(text_marker);
+
+    publishVisualization(markers);
+    return;
+  }
+
+  Eigen::Vector3d commanded_dir = commanded_delta.normalized();
+  commanded_dir.z() = 0.0;
+  if (commanded_dir.norm() <= 1e-6) {
+    commanded_dir = commanded_delta.normalized();
+  } else {
+    commanded_dir.normalize();
+  }
+
+  const double current_yaw = yawFromQuaternion(current_orientation_);
+  const Eigen::Quaterniond yaw_only_orientation =
+      quaternionFromYaw(current_yaw);
+  const Eigen::Vector3d body_forward =
+      yaw_only_orientation * Eigen::Vector3d(1.0, 0.0, 0.0);
+  const Eigen::Vector3d body_left =
+      yaw_only_orientation * Eigen::Vector3d(0.0, 1.0, 0.0);
+  const double forward_component = commanded_dir.dot(body_forward);
+  const double left_component = commanded_dir.dot(body_left);
+  const double relative_angle_deg =
+      std::atan2(left_component, forward_component) * 180.0 / M_PI;
+
+  std::string direction_label;
+  Color direction_color;
+  if (std::abs(forward_component) >= std::abs(left_component)) {
+    if (forward_component >= 0.0) {
+      direction_label = "front";
+      direction_color = makeColor(0.10, 0.85, 0.20, 0.95);
+    } else {
+      direction_label = "back";
+      direction_color = makeColor(0.95, 0.25, 0.20, 0.95);
+    }
+  } else if (left_component >= 0.0) {
+    direction_label = "left";
+    direction_color = makeColor(0.15, 0.45, 0.95, 0.95);
+  } else {
+    direction_label = "right";
+    direction_color = makeColor(0.95, 0.65, 0.10, 0.95);
+  }
+
+  const double display_length = std::min(std::max(delta_norm, 0.45), 1.2);
+  const Eigen::Vector3d arrow_tip = base_position + display_length * commanded_dir;
+
+  marker.type = VisualizationMarker::ARROW;
+  marker.ns = "planner_command_direction";
+  marker.scale.x() = 0.07;
+  marker.scale.y() = 0.14;
+  marker.scale.z() = 0.18;
+  marker.color = direction_color;
+  marker.points.push_back(base_position);
+  marker.points.push_back(arrow_tip);
+  markers.addMarker(marker);
+
+  VisualizationMarker text_marker;
+  text_marker.type = VisualizationMarker::TEXT_VIEW_FACING;
+  text_marker.id = 0;
+  text_marker.ns = "planner_command_direction_text";
+  text_marker.action = VisualizationMarker::OVERWRITE;
+  text_marker.scale.z() = 0.22;
+  text_marker.position = arrow_tip + Eigen::Vector3d(0.0, 0.0, 0.14);
+  text_marker.color = direction_color;
+  std::stringstream text_stream;
+  text_stream << "cmd: " << direction_label << " ("
+              << std::fixed << std::setprecision(0) << relative_angle_deg
+              << " deg)";
+  text_marker.text = text_stream.str();
+  markers.addMarker(text_marker);
+
+  publishVisualization(markers);
 }
 
 bool OnlinePlanner::checkMinNewValue(

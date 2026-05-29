@@ -79,6 +79,10 @@ class RRT : public TrajectoryGenerator {
   // distance of new points
   int p_semilocal_count_;  // Only used for semilocal sampling, min number of
   // points in radius
+  int p_bootstrap_forward_child_count_;  // Initial root children sampled
+  // straight ahead before regular sampling takes over.
+  double p_bootstrap_forward_distance_min_;  // m
+  double p_bootstrap_forward_distance_max_;  // m
   bool p_sample_yaw_;    // True: random yaw, false: face direction of travel
   int p_maximum_tries_;  // sampling tries, 0 for inf
   double p_min_path_length_;  // disallow all segments shorter than min length
@@ -91,10 +95,20 @@ class RRT : public TrajectoryGenerator {
   TrajectorySegment* previous_root_;
   Eigen::Vector3d goal_pos_;
   int semilocal_count_;
+  std::vector<Eigen::Vector3d> bootstrap_forward_goals_;
+  std::size_t bootstrap_forward_goal_index_;
 
   // methods
   // find a goal position, return true on success.
   virtual bool sampleGoal(Eigen::Vector3d* goal_pos);
+
+  void resetBootstrapGoals(TrajectorySegment* root);
+
+  bool trySelectBootstrapGoal(TrajectorySegment** result,
+                              TrajectorySegment* root);
+
+  bool isStraightPathTraversable(const Eigen::Vector3d& start_pos,
+                                 const Eigen::Vector3d& goal_pos);
 
   // try connecting two poses and build a trajectory in between them. Return
   // true on success.

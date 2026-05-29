@@ -39,6 +39,10 @@ class TrajectoryEvaluator : public Module {
   // return the index of the most promising child segment
   virtual int selectNextBest(TrajectorySegment* traj_in);
 
+  // Optional hook for evaluators that maintain selection-time history.
+  virtual void postSelectNextBest(TrajectorySegment* traj_in,
+                                  int selected_index) {}
+
   // Update an existing segment when a new trajectory is executed, return true
   // to keep segment alive, false to kill it
   virtual bool updateSegment(TrajectorySegment* segment);

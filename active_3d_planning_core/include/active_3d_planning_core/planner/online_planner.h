@@ -150,6 +150,9 @@ class OnlinePlanner : public PlannerI, public ModuleBase {
 
   virtual void publishEvalVisualization(const TrajectorySegment& trajectory);
 
+  virtual void publishCommandDirectionVisualization(
+      const EigenTrajectoryPointVector& trajectory);
+
   // helper functions
   // check whether min value is found
   bool checkMinNewValue(const std::unique_ptr<TrajectorySegment>& segment);

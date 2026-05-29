@@ -120,6 +120,11 @@ int YawPlanningEvaluator::selectNextBest(TrajectorySegment* traj_in) {
   return following_evaluator_->selectNextBest(traj_in);
 }
 
+void YawPlanningEvaluator::postSelectNextBest(TrajectorySegment* traj_in,
+                                              int selected_index) {
+  following_evaluator_->postSelectNextBest(traj_in, selected_index);
+}
+
 bool YawPlanningEvaluator::updateSegment(TrajectorySegment* segment) {
   // Double check whether the trajectory has changed.
   YawPlanningInfo* info =

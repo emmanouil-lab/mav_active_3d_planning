@@ -56,6 +56,7 @@ class RosPlanner : public OnlinePlanner {
   ::ros::NodeHandle nh_;
   ::ros::NodeHandle nh_private_;
   ::ros::Subscriber odom_sub_;
+  ::ros::Subscriber replan_tracking_odom_sub_;
   ::ros::Publisher target_pub_;
   ::ros::Publisher trajectory_vis_pub_;
   ::ros::ServiceServer run_srv_;
@@ -67,10 +68,23 @@ class RosPlanner : public OnlinePlanner {
   std::map<std::string, int>
       visualization_overwrite_counter_;  // store the previous number of
                                          // visualizations to overwrite in RVIZ
+  Eigen::Vector3d replan_tracking_position_;
+  Eigen::Quaterniond replan_tracking_orientation_;
+  Eigen::Vector3d replan_alignment_translation_;
+  Eigen::Quaterniond replan_alignment_rotation_;
+  bool has_replan_tracking_odom_;
+  bool has_replan_alignment_;
+  bool active_target_is_stationary_trajectory_ = false;
 
   // params
+  bool p_publish_trajectory_yaw_;  // publish trajectory orientation or hold current yaw
+  bool p_publish_yaw_for_stationary_trajectory_;
   double p_replan_pos_threshold_;  // m, when is the goal considered reached
   double p_replan_yaw_threshold_;  // rad
+  double p_stationary_replan_yaw_threshold_;  // rad, used for rotate-in-place scans
+  double p_stationary_trajectory_position_threshold_;  // m
+  std::string p_visualization_frame_;
+  std::string p_replan_tracking_odom_topic_;
 
   // override/adapt planner methods
   void initializePlanning() override;
@@ -80,6 +94,13 @@ class RosPlanner : public OnlinePlanner {
   void requestMovement(const EigenTrajectoryPointVector& trajectory) override;
 
   void setupFromParamMap(Module::ParamMap* param_map) override;
+
+  void replanTrackingOdomCallback(const nav_msgs::Odometry& msg);
+
+  void updateReachedState(const Eigen::Vector3d& position,
+                          const Eigen::Quaterniond& orientation);
+
+  void updateReplanAlignment();
 };
 
 }  // namespace ros

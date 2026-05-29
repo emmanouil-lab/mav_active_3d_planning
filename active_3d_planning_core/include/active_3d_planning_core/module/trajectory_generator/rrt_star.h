@@ -97,6 +97,9 @@ class RRTStarEvaluatorAdapter : public TrajectoryEvaluator {
 
   int selectNextBest(TrajectorySegment* traj_in) override;
 
+  void postSelectNextBest(TrajectorySegment* traj_in,
+                          int selected_index) override;
+
   bool updateSegment(TrajectorySegment* segment) override;
 
   void visualizeTrajectoryValue(VisualizationMarkers* markers,
